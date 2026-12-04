@@ -1,5 +1,6 @@
 import os
-from datetime import datetime
+from datetime import date, datetime, timedelta
+from typing import Optional
 from fastapi import APIRouter, Depends, Query, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.encoders import jsonable_encoder
@@ -7,7 +8,7 @@ from starlette.background import BackgroundTask
 from supabase import AsyncClient
 from face_attendance_edu.service.dependencies import get_current_user, get_supabase
 from face_attendance_edu.service.utils.dataanalytics import Dataanalytics
-from face_attendance_edu.service.schemas.gestionSchema import AddClassroomSchema, DownloadExcelSchema
+from face_attendance_edu.service.schemas.gestionSchema import AddClassroomSchema, DownloadExcelSchema, StudentChart, DayPoint
 
 router = APIRouter()
 
@@ -300,3 +301,67 @@ async def download_excel(
     except Exception as e:
         print("[Error in /download]", e)
         raise HTTPException(status_code=500, detail="Erreur interne serveur")
+
+
+MAX_RANGE_DAYS = 366
+
+@router.get("/student/{student_id}/attendance-chart", response_model=StudentChart)
+async def student_attendance_chart(
+    student_id: str,
+    start: Optional[date] = Query(None, description="YYYY-MM-DD, default: 30 days ago"),
+    end: Optional[date] = Query(None, description="YYYY-MM-DD, default: today"),
+    db: AsyncClient = Depends(get_supabase),
+    user=Depends(get_current_user),
+):
+    end = end or date.today()
+    start = start or (end - timedelta(days=30))
+
+    if start > end:
+        raise HTTPException(status_code=400, detail="start must be before end")
+    if (end - start).days > MAX_RANGE_DAYS:
+        raise HTTPException(
+            status_code=400, detail=f"Range too large (max {MAX_RANGE_DAYS} days)"
+        )
+
+    res = (
+        await db.table("daily_presence_report")
+        .select(
+            "student_name,attendance_date,morning_hours,afternoon_hours,"
+            "total_hours,expected_total_hours,total_attendance_rate,"
+            "total_late_minutes,is_absent"
+        )
+        .eq("student_id", student_id)
+        .gte("attendance_date", start.isoformat())
+        .lte("attendance_date", end.isoformat())
+        .order("attendance_date")
+        .execute()
+    )
+    rows = res.data or []
+
+    def _f(value) -> float:
+        """numeric/None -> float (PostgREST may return null for rate columns)."""
+        return float(value) if value is not None else 0.0
+
+    return StudentChart(
+        student_id=student_id,
+        student_name=rows[0]["student_name"] if rows else "",
+        start=start,
+        end=end,
+        points=[
+            DayPoint(
+                date=r["attendance_date"],
+                morning_hours=_f(r["morning_hours"]),
+                afternoon_hours=_f(r["afternoon_hours"]),
+                total_hours=_f(r["total_hours"]),
+                expected_total_hours=_f(r["expected_total_hours"]),
+                total_attendance_rate=(
+                    float(r["total_attendance_rate"])
+                    if r["total_attendance_rate"] is not None
+                    else None
+                ),
+                late_minutes=int(r["total_late_minutes"] or 0),
+                is_absent=bool(r["is_absent"]),
+            )
+            for r in rows
+        ],
+    )
