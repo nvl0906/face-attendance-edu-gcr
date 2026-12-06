@@ -31,3 +31,6 @@ class StudentChart(BaseModel):
     start: date
     end: date
     points: list[DayPoint]
+
+class SetHolidaySchema(BaseModel):
+    isonholiday: bool

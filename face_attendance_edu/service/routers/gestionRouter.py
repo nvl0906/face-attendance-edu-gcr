@@ -8,7 +8,7 @@ from starlette.background import BackgroundTask
 from supabase import AsyncClient
 from face_attendance_edu.service.dependencies import get_current_user, get_supabase
 from face_attendance_edu.service.utils.dataanalytics import Dataanalytics
-from face_attendance_edu.service.schemas.gestionSchema import AddClassroomSchema, DownloadExcelSchema, StudentChart, DayPoint
+from face_attendance_edu.service.schemas.gestionSchema import AddClassroomSchema, DownloadExcelSchema, StudentChart, DayPoint, SetHolidaySchema
 
 router = APIRouter()
 
@@ -48,20 +48,6 @@ async def get_classrooms(db: AsyncClient = Depends(get_supabase), user = Depends
     try:
         response = await db.table("classroom").select("*").eq("department_id", user.userid).execute()
         return {"status": "success", "classrooms": response.data}
-    except Exception as e:
-        return {"status": "error", "message": str(e)}
-
-@router.get("/deleteclassroom")
-async def delete_classroom(classroom_id: int, db: AsyncClient = Depends(get_supabase), user = Depends(get_current_user)):
-    if not user.is_institution:
-        return {"status": "error", "message": "Unauthorized"}
-
-    try:
-        response = await db.table("classroom").delete().eq("id", classroom_id).eq("department_id", user.userid).execute()
-        if response.data:
-            return {"status": "success", "message": f"Classe {classroom_id} supprimée avec succès"}
-        else:
-            return {"status": "error", "message": "Classe non trouvée ou non autorisée"}
     except Exception as e:
         return {"status": "error", "message": str(e)}
 
@@ -145,15 +131,28 @@ async def get_classroom_students(
 # Delete classroom
 @router.delete("/deleteclassroom/{classroom_id}")
 async def delete_classroom(
-    classroom_id: str,
+    classroom_id: int,
     db: AsyncClient = Depends(get_supabase),
+    user=Depends(get_current_user),
 ):
-    result = await db.table("classroom").delete().eq("id", classroom_id).execute()
+    if not user.is_institution:
+        return {"status": "error", "message": "Unauthorized"}
 
-    if not result.data:
-        return {"status": "error", "message": "Classe non trouvée ou déjà supprimée"}
+    try:
+        result = (
+            await db.table("classroom")
+            .delete()
+            .eq("id", classroom_id)
+            .eq("department_id", user.userid)  # only your own classrooms
+            .execute()
+        )
 
-    return {"status": "success", "message": "Classe supprimée avec succès"}
+        if not result.data:
+            return {"status": "error", "message": "Classe non trouvée ou non autorisée"}
+
+        return {"status": "success", "message": "Classe supprimée avec succès"}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
 
 # Unassign student from classroom
 @router.delete("/unassign-student/{student_id}")
@@ -365,3 +364,33 @@ async def student_attendance_chart(
             for r in rows
         ],
     )
+
+@router.patch("/classroom/{classroom_id}/holiday")
+async def set_classroom_holiday(
+    classroom_id: int,
+    data: SetHolidaySchema,
+    db: AsyncClient = Depends(get_supabase),
+    user=Depends(get_current_user),
+):
+    if not user.is_institution:
+        return {"status": "error", "message": "Unauthorized"}
+
+    try:
+        response = (
+            await db.table("classroom")
+            .update({"isonholiday": data.isonholiday})
+            .eq("id", classroom_id)
+            .eq("department_id", user.userid)  # only your own classrooms
+            .execute()
+        )
+
+        if not response.data:
+            return {"status": "error", "message": "Classe non trouvée ou non autorisée"}
+
+        return {
+            "status": "success",
+            "message": "Classe en vacances" if data.isonholiday else "Classe reprise",
+            "isonholiday": response.data[0]["isonholiday"],
+        }
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
