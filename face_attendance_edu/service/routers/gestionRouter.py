@@ -131,7 +131,7 @@ async def get_classroom_students(
 # Delete classroom
 @router.delete("/deleteclassroom/{classroom_id}")
 async def delete_classroom(
-    classroom_id: int,
+    classroom_id: str,
     db: AsyncClient = Depends(get_supabase),
     user=Depends(get_current_user),
 ):
@@ -142,8 +142,8 @@ async def delete_classroom(
         result = (
             await db.table("classroom")
             .delete()
-            .eq("id", classroom_id)
-            .eq("department_id", user.userid)  # only your own classrooms
+            .eq("id", classroom_id) 
+            .eq("department_id", user.userid)
             .execute()
         )
 
@@ -367,7 +367,7 @@ async def student_attendance_chart(
 
 @router.patch("/classroom/{classroom_id}/holiday")
 async def set_classroom_holiday(
-    classroom_id: int,
+    classroom_id: str,
     data: SetHolidaySchema,
     db: AsyncClient = Depends(get_supabase),
     user=Depends(get_current_user),
